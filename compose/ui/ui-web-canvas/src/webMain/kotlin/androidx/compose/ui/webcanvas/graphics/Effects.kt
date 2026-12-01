@@ -30,6 +30,7 @@ import kotlin.js.toJsString
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Applies [WebRenderEffect]s to the pixels of a layer. */
@@ -409,15 +410,47 @@ internal object Effects {
         height: Int,
         throughPixels: Boolean,
     ) {
-        margin = marginOf(sigmaX, sigmaY, edgeTreatment)
+        val fullMargin = marginOf(sigmaX, sigmaY, edgeTreatment)
         this.throughPixels = throughPixels
-        paddedWidth = width + 2 * margin
-        paddedHeight = height + 2 * margin
         if (!throughPixels) {
-            imageWidth = paddedWidth
-            imageHeight = paddedHeight
+            if (fullMargin > 0 && min(sigmaX, sigmaY) >= 2 * MaxPixelSigma && width >= 32 && height >= 32) {
+                bodyWidth = (width + 1) / 2
+                bodyHeight = (height + 1) / 2
+                val scaleX = bodyWidth.toFloat() / width.toFloat()
+                val scaleY = bodyHeight.toFloat() / height.toFloat()
+                margin = blurExtent(max(sigmaX * scaleX, sigmaY * scaleY))
+                imageWidth = bodyWidth + 2 * margin
+                imageHeight = bodyHeight + 2 * margin
+                paddedWidth = width + 2 * fullMargin
+                paddedHeight = height + 2 * fullMargin
+                destMarginX = margin.toDouble() * width / bodyWidth
+                destMarginY = margin.toDouble() * height / bodyHeight
+                destWidth = imageWidth.toDouble() * width / bodyWidth
+                destHeight = imageHeight.toDouble() * height / bodyHeight
+            } else {
+                bodyWidth = width
+                bodyHeight = height
+                margin = fullMargin
+                paddedWidth = width + 2 * fullMargin
+                paddedHeight = height + 2 * fullMargin
+                imageWidth = paddedWidth
+                imageHeight = paddedHeight
+                destMarginX = fullMargin.toDouble()
+                destMarginY = fullMargin.toDouble()
+                destWidth = paddedWidth.toDouble()
+                destHeight = paddedHeight.toDouble()
+            }
             return
         }
+        bodyWidth = width
+        bodyHeight = height
+        margin = fullMargin
+        paddedWidth = width + 2 * fullMargin
+        paddedHeight = height + 2 * fullMargin
+        destMarginX = fullMargin.toDouble()
+        destMarginY = fullMargin.toDouble()
+        destWidth = paddedWidth.toDouble()
+        destHeight = paddedHeight.toDouble()
         val scaleX = downscaleOf(sigmaX)
         val scaleY = downscaleOf(sigmaY)
         // Whole pixels, so that no pixel at the edges is covered in part.
@@ -494,6 +527,24 @@ internal object Effects {
         y: Int,
     ) {
         val margin = blur.margin
+        if (!blur.throughPixels) {
+            if (margin > 0) {
+                if (blur.bodyWidth != width || blur.bodyHeight != height) {
+                    extendEdgesScaled(
+                        ctx, source, sourceX, sourceY, width, height, blur.bodyWidth, blur.bodyHeight, margin, x, y,
+                    )
+                } else {
+                    ctx.imageSmoothingEnabled = false
+                    extendEdges(ctx, source, sourceX, sourceY, width, height, margin, x, y)
+                }
+            } else {
+                ctx.imageSmoothingEnabled = false
+                drawArea(ctx, source, sourceX, sourceY, width, height, x.toDouble(), y.toDouble())
+            }
+            ctx.imageSmoothingEnabled = true
+            ctx.imageSmoothingQuality = JsStrings.low
+            return
+        }
         val isScaled = blur.imageWidth != blur.paddedWidth || blur.imageHeight != blur.paddedHeight
         if (!isScaled) {
             ctx.imageSmoothingEnabled = false
@@ -540,10 +591,17 @@ internal object Effects {
         x: Double,
         y: Double,
     ) {
-        val left = x - blur.margin
-        val top = y - blur.margin
+        val left = x - blur.destMarginX
+        val top = y - blur.destMarginY
         if (!blur.throughPixels) {
-            drawFiltered(ctx, sigmaX, sigmaY, image, imageX, imageY, blur.paddedWidth, blur.paddedHeight, left, top)
+            if (blur.imageWidth != blur.paddedWidth || blur.imageHeight != blur.paddedHeight) {
+                ctx.imageSmoothingEnabled = true
+                ctx.imageSmoothingQuality = JsStrings.low
+            }
+            drawFiltered(
+                ctx, sigmaX, sigmaY, image, imageX, imageY, blur.imageWidth, blur.imageHeight,
+                left, top, blur.destWidth, blur.destHeight,
+            )
             return
         }
         ctx.imageSmoothingEnabled = true
@@ -556,8 +614,8 @@ internal object Effects {
             blur.imageHeight.toDouble(),
             left,
             top,
-            blur.paddedWidth.toDouble(),
-            blur.paddedHeight.toDouble(),
+            blur.destWidth,
+            blur.destHeight,
         )
     }
 
@@ -577,15 +635,20 @@ internal object Effects {
         height: Int,
         x: Double,
         y: Double,
+        destWidth: Double = width.toDouble(),
+        destHeight: Double = height.toDouble(),
     ) {
         if (sigmaX == sigmaY) {
-            drawThrough(ctx, "blur(${sigmaX}px)".toJsString(), source, sourceX, sourceY, width, height, x, y)
+            drawThrough(
+                ctx, "blur(${sigmaX}px)".toJsString(), source, sourceX, sourceY, width, height,
+                x, y, destWidth, destHeight,
+            )
             return
         }
         val filter = checkNotNull(SvgFilters.valueOf(ctx, blurProbe.set(sigmaX, sigmaY))) {
             "Every target is a canvas element, which resolves SVG filters"
         }
-        drawThrough(ctx, filter, source, sourceX, sourceY, width, height, x, y)
+        drawThrough(ctx, filter, source, sourceX, sourceY, width, height, x, y, destWidth, destHeight)
     }
 
     private fun drawThrough(
@@ -598,9 +661,14 @@ internal object Effects {
         height: Int,
         x: Double,
         y: Double,
+        destWidth: Double = width.toDouble(),
+        destHeight: Double = height.toDouble(),
     ) {
         ctx.filter = filter
-        drawArea(ctx, source, sourceX, sourceY, width, height, x, y)
+        ctx.drawImage(
+            source, sourceX.toDouble(), sourceY.toDouble(), width.toDouble(), height.toDouble(),
+            x, y, destWidth, destHeight,
+        )
         ctx.filter = JsStrings.none
     }
 
@@ -836,6 +904,44 @@ internal object Effects {
         ctx.drawImage(source, sx + w - 1, sy + h - 1, 1.0, 1.0, left + m + w, top + m + h, m, m)
     }
 
+    private fun extendEdgesScaled(
+        ctx: Context2D,
+        source: JsAny,
+        sourceX: Int,
+        sourceY: Int,
+        width: Int,
+        height: Int,
+        bodyWidth: Int,
+        bodyHeight: Int,
+        margin: Int,
+        x: Int,
+        y: Int,
+    ) {
+        val sx = sourceX.toDouble()
+        val sy = sourceY.toDouble()
+        val w = width.toDouble()
+        val h = height.toDouble()
+        val bw = bodyWidth.toDouble()
+        val bh = bodyHeight.toDouble()
+        val m = margin.toDouble()
+        val left = x.toDouble()
+        val top = y.toDouble()
+        ctx.imageSmoothingEnabled = true
+        ctx.imageSmoothingQuality = JsStrings.low
+        ctx.drawImage(source, sx, sy, w, h, left + m, top + m, bw, bh)
+        ctx.imageSmoothingEnabled = false
+        // Edges.
+        ctx.drawImage(source, sx, sy, w, 1.0, left + m, top, bw, m)
+        ctx.drawImage(source, sx, sy + h - 1, w, 1.0, left + m, top + m + bh, bw, m)
+        ctx.drawImage(source, sx, sy, 1.0, h, left, top + m, m, bh)
+        ctx.drawImage(source, sx + w - 1, sy, 1.0, h, left + m + bw, top + m, m, bh)
+        // Corners.
+        ctx.drawImage(source, sx, sy, 1.0, 1.0, left, top, m, m)
+        ctx.drawImage(source, sx + w - 1, sy, 1.0, 1.0, left + m + bw, top, m, m)
+        ctx.drawImage(source, sx, sy + h - 1, 1.0, 1.0, left, top + m + bh, m, m)
+        ctx.drawImage(source, sx + w - 1, sy + h - 1, 1.0, 1.0, left + m + bw, top + m + bh, m, m)
+    }
+
     /** The smallest deviation of a blur that changes pixels. */
     private const val MinSigma = 0.1f
 
@@ -937,6 +1043,16 @@ internal class PreparedBlur {
     // The size of the area with its edges extended.
     var paddedWidth = 0
     var paddedHeight = 0
+
+    // The size of the unextended body inside the prepared image (halved for large ctx.filter blurs).
+    var bodyWidth = 0
+    var bodyHeight = 0
+
+    // Destination geometry when compositing the prepared image back into device pixels.
+    var destMarginX = 0.0
+    var destMarginY = 0.0
+    var destWidth = 0.0
+    var destHeight = 0.0
 
     // The size of the image prepared: the area with its edges extended, scaled down through the
     // pixels for a large deviation.

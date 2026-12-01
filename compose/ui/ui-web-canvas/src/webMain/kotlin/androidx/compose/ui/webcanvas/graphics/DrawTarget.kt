@@ -144,6 +144,13 @@ internal class DrawTarget(
 
     private var state = State()
 
+    // First text-style values seen inside a save() block, promoted to depth 0 on restore() so
+    // subsequent clipped cards inherit them instead of re-parsing ctx.font/ctx.lang every restore.
+    private var rootFont: JsString? = null
+    private var rootLanguage: JsString? = null
+    private var rootLetterSpacing: JsString? = null
+    private var rootDirection: JsString? = null
+
     /** The states saved by [save], the last one last; the ones past [savedCount] are spare. */
     private val saved = ArrayList<State>()
     private var savedCount = 0
@@ -164,16 +171,29 @@ internal class DrawTarget(
         val restored = saved[--savedCount]
         saved[savedCount] = state
         state = restored
+        if (state.font == null) rootFont?.let(::setFont)
+        if (state.language == null) rootLanguage?.let(::setLanguage)
+        if (state.letterSpacing == null) rootLetterSpacing?.let(::setLetterSpacing)
+        if (state.direction == null) rootDirection?.let(::setDirection)
     }
 
     /** Forgets the cached state, after the state of the context was changed directly. */
     fun invalidateState() {
         state.invalidate()
+        rootFont = null
+        rootLanguage = null
+        rootLetterSpacing = null
+        rootDirection = null
     }
 
     /** Forgets the transformation set on the context, after it was changed directly. */
     fun invalidateTransform() {
         state.tValid = false
+    }
+
+    /** Forgets the image smoothing set on the context, after it was changed directly. */
+    fun invalidateImageSmoothing() {
+        state.imageSmoothing = -1
     }
 
     /** Sets the context transformation to [m], which is expressed in the root device space. */
@@ -314,6 +334,7 @@ internal class DrawTarget(
     }
 
     fun setFont(value: JsString) {
+        if (rootFont == null) rootFont = value
         if (state.font != value) {
             ctx.font = value
             state.font = value
@@ -322,6 +343,7 @@ internal class DrawTarget(
 
     /** Sets the language of the text drawn next, a BCP 47 tag (see `setLanguage`). */
     fun setLanguage(value: JsString) {
+        if (rootLanguage == null) rootLanguage = value
         if (state.language != value) {
             setLanguage(ctx, value)
             state.language = value
@@ -330,6 +352,7 @@ internal class DrawTarget(
 
     /** Sets the spacing between the letters of the text drawn next, a CSS length. */
     fun setLetterSpacing(value: JsString) {
+        if (rootLetterSpacing == null) rootLetterSpacing = value
         if (state.letterSpacing != value) {
             setLetterSpacing(ctx, value)
             state.letterSpacing = value
@@ -341,6 +364,7 @@ internal class DrawTarget(
      * the default alignment (`start`) would turn into the right end of right-to-left text.
      */
     fun setDirection(value: JsString) {
+        if (rootDirection == null) rootDirection = value
         val s = state
         if (s.direction != value) {
             ctx.direction = value

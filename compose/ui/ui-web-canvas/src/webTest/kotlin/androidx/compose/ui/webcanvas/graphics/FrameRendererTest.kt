@@ -555,6 +555,20 @@ class FrameRendererTest {
     }
 
     @Test
+    fun largeSigmaClampedBlursDownscaleTheirBackingBuffer() {
+        // Odd dimensions and sigma >= 8 px (divisor 2): ahead and direct match, and edges stay opaque.
+        val bar = layer(105, 45) {
+            drawRect(Palette[0])
+            drawRect(Palette[1], topLeft = Offset(20f, 10f), size = Size(65f, 25f))
+        }.also {
+            it.topLeft = IntOffset(10, 10)
+            it.renderEffect = BlurEffect(24f, 24f, TileMode.Clamp)
+        }
+        assertEquals(1, assertDrawnAheadTheSame { drawLayers(bar) })
+        assertEquals(1, renderer.layersBlurredAhead)
+    }
+
+    @Test
     fun theBlursOfALevelAreBlurredAtOnce() {
         // Without `ctx.filter`, layers are blurred through their pixels with WebGL, from their page
         // read and uploaded once: reading a canvas just drawn into waits for the browser to draw it,

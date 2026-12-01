@@ -60,4 +60,23 @@ class DrawTargetTest {
         }
         assertEquals(emptyList(), mismatches)
     }
+
+    @Test
+    fun textSettingsArePromotedAcrossTopLevelSaveRestore() {
+        val textSettings = settings.filter { it.property in setOf("font", "lang", "letterSpacing", "direction") }
+        val mismatches = textSettings.filter { contextHasProperty(it.property) }.mapNotNull { setting ->
+            val target = CanvasImageBitmap(1, 1).drawTarget
+            val value = setting.value.toJsString()
+            val writes = propertyWritesDuring(setting.property) {
+                repeat(5) {
+                    target.save()
+                    target.(setting.set)(value)
+                    target.restore()
+                }
+            }
+            // Written once in the first save(), once when promoted to depth 0 on restore(), then 0 times.
+            if (writes == 2) null else "${setting.property}: $writes writes"
+        }
+        assertEquals(emptyList(), mismatches)
+    }
 }

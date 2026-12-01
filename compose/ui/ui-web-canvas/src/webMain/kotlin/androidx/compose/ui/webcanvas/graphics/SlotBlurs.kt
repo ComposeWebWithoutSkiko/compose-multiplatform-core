@@ -49,7 +49,7 @@ internal class SlotBlurs {
                 blur.x + PreparedBlur.Border, blur.y + PreparedBlur.Border,
             )
             // It sets the image smoothing of the context directly.
-            target.invalidateState()
+            target.invalidateImageSmoothing()
             if (blur.throughPixels) pixelJobs.add(job)
             prepared++
         }
