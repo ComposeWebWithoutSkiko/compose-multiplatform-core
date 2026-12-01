@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.webcanvas.dom.CanvasFeatures
 import androidx.compose.ui.webcanvas.dom.Context2D
+import androidx.compose.ui.webcanvas.dom.CssColors
 import androidx.compose.ui.webcanvas.dom.ImageData
 import androidx.compose.ui.webcanvas.dom.JsStrings
 import kotlin.js.JsAny
@@ -64,12 +65,13 @@ internal object Effects {
         job: FramePlan.Job?,
         x: Double,
         y: Double,
+        directSrcOver: Boolean = false,
     ) {
         layer.set(source, sourceX, sourceY, width, height, matrix, left, top)
         layer.blur = job?.blur
         layer.result = job?.result
         layer.foreground = job?.foreground
-        draw(ctx, effect, x, y)
+        draw(ctx, effect, x, y, directSrcOver)
     }
 
     /**
@@ -79,9 +81,16 @@ internal object Effects {
      * the image of a foreground that image is blended with, if that needs one too. Other images are
      * made where they're met.
      */
-    fun plan(effect: WebRenderEffect?, scale: Float, width: Int, height: Int, job: FramePlan.Job) {
+    fun plan(
+        effect: WebRenderEffect?,
+        scale: Float,
+        width: Int,
+        height: Int,
+        job: FramePlan.Job,
+        directSrcOver: Boolean = false,
+    ) {
         planBlur(effect, scale, width, height, job.blur)
-        val result = imageOf(effect)
+        val result = imageOf(effect, directSrcOver)
         job.result.effect = result
         job.foreground.effect = foregroundOf(result)
     }
@@ -113,7 +122,13 @@ internal object Effects {
     }
 
     /** Draws the layer through [effect] at ([x], [y]) of [ctx] (see the other overload). */
-    private fun draw(ctx: Context2D, effect: WebRenderEffect, x: Double, y: Double) {
+    private fun draw(
+        ctx: Context2D,
+        effect: WebRenderEffect,
+        x: Double,
+        y: Double,
+        directSrcOver: Boolean = false,
+    ) {
         val width = layer.width
         val height = layer.height
         when (effect) {
@@ -126,7 +141,7 @@ internal object Effects {
                 when {
                     input == null -> drawLayer(ctx, dx, dy)
                     // It has no edges: it moves within the area, which it keeps covering.
-                    isUnbounded(input) -> draw(ctx, input, dx, dy)
+                    isUnbounded(input) -> draw(ctx, input, dx, dy, directSrcOver)
                     // An image of the layer size, which moves.
                     else -> withImageOf(input) { source, sourceX, sourceY ->
                         drawArea(ctx, source, sourceX, sourceY, width, height, dx, dy)
@@ -160,12 +175,18 @@ internal object Effects {
                 val alphaScale = effect.alphaScale
                 val svgFilter = filter?.let { SvgColorFilters.filterValue(it, ctx) }
                 when {
-                    filter == null -> drawResult(ctx, input, x, y)
+                    filter == null -> drawResult(ctx, input, x, y, directSrcOver)
                     alphaScale != null -> {
                         val alpha = ctx.globalAlpha
                         ctx.globalAlpha = alpha * alphaScale
                         drawResult(ctx, input, x, y)
                         ctx.globalAlpha = alpha
+                    }
+                    directSrcOver && filter is WebColorFilter.Tint && filter.blendMode == BlendMode.SrcOver &&
+                        imageOf(input, directSrcOver = true) == null -> {
+                        drawResult(ctx, input, x, y, directSrcOver = true)
+                        ctx.fillStyle = CssColors.of(filter.tintArgb)
+                        ctx.fillRect(x, y, width.toDouble(), height.toDouble())
                     }
                     svgFilter == null -> withImageOf(effect) { source, sourceX, sourceY ->
                         drawArea(ctx, source, sourceX, sourceY, width, height, x, y)
@@ -263,8 +284,14 @@ internal object Effects {
     }
 
     /** Draws the result of [effect], or the layer if `null`, at ([x], [y]) of [ctx]. */
-    private fun drawResult(ctx: Context2D, effect: WebRenderEffect?, x: Double, y: Double) {
-        if (effect == null) drawLayer(ctx, x, y) else draw(ctx, effect, x, y)
+    private fun drawResult(
+        ctx: Context2D,
+        effect: WebRenderEffect?,
+        x: Double,
+        y: Double,
+        directSrcOver: Boolean = false,
+    ) {
+        if (effect == null) drawLayer(ctx, x, y) else draw(ctx, effect, x, y, directSrcOver)
     }
 
     private fun drawLayer(ctx: Context2D, x: Double, y: Double) {
@@ -317,17 +344,20 @@ internal object Effects {
         }
 
     /** The effect whose image [draw] of [effect] reads first, if it reads any. */
-    private fun imageOf(effect: WebRenderEffect?): WebRenderEffect? =
+    private fun imageOf(effect: WebRenderEffect?, directSrcOver: Boolean = false): WebRenderEffect? =
         when (effect) {
             is WebRenderEffect.Translate -> {
                 val input = effect.input
-                if (input != null && isUnbounded(input)) imageOf(input) else input
+                if (input != null && isUnbounded(input)) imageOf(input, directSrcOver) else input
             }
             is WebRenderEffect.Blur -> effect.input
             is WebRenderEffect.ColorFiltered -> {
                 val filter = effect.filter
                 when {
-                    filter == null || effect.alphaScale != null -> imageOf(effect.input)
+                    filter == null || effect.alphaScale != null ->
+                        imageOf(effect.input, directSrcOver && effect.alphaScale == null)
+                    directSrcOver && filter is WebColorFilter.Tint && filter.blendMode == BlendMode.SrcOver &&
+                        imageOf(effect.input, directSrcOver = true) == null -> null
                     SvgColorFilters.appliesThroughSvg(filter) -> effect.input
                     else -> effect
                 }

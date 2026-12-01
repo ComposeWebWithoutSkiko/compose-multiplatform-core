@@ -493,6 +493,53 @@ class FrameRendererTest {
     }
 
     @Test
+    fun aSrcOverTintOverABlurSkipsTheResultImageAtFullAlpha() {
+        val effect = colorFilterRenderEffect(
+            ColorFilter.tint(Color.White.copy(alpha = 0.3f), BlendMode.SrcOver),
+            BlurEffect(3f, 3f, TileMode.Clamp),
+        )
+        val opaque = card(Palette[0], alpha = 1f, topLeft = IntOffset(6, 10)).also { it.renderEffect = effect }
+        assertEquals(1, assertDrawnAheadTheSame { drawLayers(opaque) })
+        assertEquals(1, renderer.layersBlurredAhead)
+        assertEquals(0, renderer.layersResultsAhead)
+
+        // At alpha < 1f, tinting directly over the destination would double-blend alpha, so the result image stays.
+        val fading = card(Palette[0], alpha = 0.6f, topLeft = IntOffset(6, 10)).also { it.renderEffect = effect }
+        assertEquals(1, assertDrawnAheadTheSame { drawLayers(fading) })
+        assertEquals(1, renderer.layersBlurredAhead)
+        assertEquals(1, renderer.layersResultsAhead)
+    }
+
+    @Test
+    fun clippedOutLayersAreSkipped() {
+        val offscreenChild = card(Palette[0], alpha = 0.5f, topLeft = IntOffset(2, 2))
+        val clippedOut = layer(30, 20) {
+            drawRect(Palette[1])
+            drawLayer(offscreenChild)
+        }.also {
+            it.clip = true
+            it.setRectOutline(Offset.Zero, Size(30f, 20f))
+            it.topLeft = IntOffset(Width + 10, 0)
+        }
+        val partial = layer(30, 20) {
+            drawRect(Palette[2])
+        }.also {
+            it.clip = true
+            it.setRectOutline(Offset.Zero, Size(30f, 20f))
+            it.topLeft = IntOffset(-15, 10)
+        }
+        val emptyClipChild = card(Palette[3], alpha = 0.5f, topLeft = IntOffset(10, 10))
+        assertEquals(0, assertDrawnAheadTheSame {
+            drawLayers(clippedOut, partial)
+            save()
+            clipRect(0f, 0f, 10f, 10f)
+            clipRect(20f, 20f, 30f, 30f)
+            drawLayers(emptyClipChild)
+            restore()
+        })
+    }
+
+    @Test
     fun largeBlurs() {
         // Through the pixels, blurred scaled down.
         val cards = listOf(TileMode.Decal, TileMode.Clamp).mapIndexed { i, edges ->

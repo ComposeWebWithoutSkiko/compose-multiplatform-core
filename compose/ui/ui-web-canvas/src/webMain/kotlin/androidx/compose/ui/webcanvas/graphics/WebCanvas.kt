@@ -191,6 +191,9 @@ internal class WebCanvas(root: DrawTarget) : Canvas {
     /** Whether draws draw nothing: while [skipDrawing], and while planning. */
     private val drawsNothing: Boolean get() = skipDrawing || isPlanning
 
+    /** Whether the current clip is empty, so neither drawing nor planning has any effect. */
+    internal val isSkippingDrawing: Boolean get() = skipDrawing
+
     /** Matches the layers this canvas meets with the jobs drawn ahead of the frame. */
     private val jobMatcher = JobMatcher()
 
@@ -371,6 +374,7 @@ internal class WebCanvas(root: DrawTarget) : Canvas {
         intersectClipBounds(
             layerLeft.toFloat(), layerTop.toFloat(), layerRight.toFloat(), layerBottom.toFloat(),
         )
+        val directSrcOver = paint.color.alpha * alphaMultiplier >= 1f && paint.blendMode == BlendMode.SrcOver
         alphaMultiplier = 1f
         val entry = stack[depth - 1]
         val plan = plan
@@ -379,7 +383,7 @@ internal class WebCanvas(root: DrawTarget) : Canvas {
                 val job = plan.openJob(content, contentOp, layerLeft, layerTop, width, height, matrix, paint)
                 // The effect of a layer composited from a copy with its color filter reads the copy.
                 if (svgColorFilterOf(paint) == null) {
-                    Effects.plan(paint.renderEffect, matrix.averageScale, width, height, job)
+                    Effects.plan(paint.renderEffect, matrix.averageScale, width, height, job, directSrcOver)
                 }
                 entry.job = job
             }
@@ -547,9 +551,10 @@ internal class WebCanvas(root: DrawTarget) : Canvas {
         ctx.clip(JsStrings.nonzero)
         t.setCompositeOperation(operation)
         if (effect != null) {
+            val directSrcOver = paint.color.alpha * alphaMultiplier >= 1f && paint.blendMode == BlendMode.SrcOver
             Effects.draw(
                 ctx, effect, source, sourceX, sourceY, layer.width, layer.height, matrix,
-                layer.left, layer.top, layer.job, dx, dy,
+                layer.left, layer.top, layer.job, dx, dy, directSrcOver,
             )
         } else {
             if (filter != null) ctx.filter = filter

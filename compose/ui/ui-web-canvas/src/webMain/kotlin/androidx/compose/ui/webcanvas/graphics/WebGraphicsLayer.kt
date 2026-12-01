@@ -299,6 +299,7 @@ internal class WebGraphicsLayer(private val lighting: LightingInfo) : PlatformGr
 
     /** Draws the layer into [canvas]: the equivalent of drawing a render node. */
     internal fun drawInto(canvas: WebCanvas) {
+        if (canvas.isSkippingDrawing) return
         val displayList = displayList ?: return
         updateTransform()
         canvas.save()
@@ -341,6 +342,7 @@ internal class WebGraphicsLayer(private val lighting: LightingInfo) : PlatformGr
         val outline = outline
         if (clipToOutline && outline != null) {
             clipTo(canvas, outline)
+            if (canvas.isSkippingDrawing) return
         }
         canvas.translate(-outsetLeft.toFloat(), -outsetTop.toFloat())
         val width = (size.width + outsetLeft + outsetRight).toFloat()
@@ -360,7 +362,7 @@ internal class WebGraphicsLayer(private val lighting: LightingInfo) : PlatformGr
             Composition.Offscreen ->
                 canvas.saveLayer(0f, 0f, width, height, paint, displayList, DisplayList.WholeList)
         }
-        if (drawsContent && !displayList.isEmpty) {
+        if (drawsContent && !canvas.isSkippingDrawing && !displayList.isEmpty) {
             displayList.replay(canvas)
         }
         if (composition == Composition.ClippedAlpha || composition == Composition.Offscreen) {
