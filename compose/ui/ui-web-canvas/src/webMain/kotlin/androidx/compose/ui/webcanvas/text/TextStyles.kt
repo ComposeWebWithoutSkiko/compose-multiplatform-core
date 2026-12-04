@@ -18,7 +18,6 @@
 
 package androidx.compose.ui.webcanvas.text
 
-import androidx.compose.runtime.State
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,7 +33,6 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextDecorationLineStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
@@ -226,10 +224,9 @@ private val DefaultFontSize = 16.sp
  */
 internal class StyleResolver(
     private val density: Density,
-    private val fontFamilyResolver: FontFamily.Resolver,
+    private val fontResolutions: ParagraphFontResolutions,
     /** The locales of the text where its styles have none. */
     private val defaultLocaleList: LocaleList,
-    private val onFontResolved: (State<Any>) -> Unit,
 ) {
     fun resolve(
         text: String,
@@ -338,14 +335,13 @@ internal class StyleResolver(
         val weight = fontWeight ?: FontWeight.Normal
         val italic = (fontStyle ?: FontStyle.Normal) == FontStyle.Italic
         val synthesis = fontSynthesis ?: FontSynthesis.All
-        val resolved = fontFamilyResolver.resolve(
+        val resolved = fontResolutions.resolve(
             fontFamily,
             weight,
             fontStyle ?: FontStyle.Normal,
             synthesis,
         )
-        onFontResolved(resolved)
-        val typeface = resolved.value as? WebTypeface
+        val typeface = resolved as? WebTypeface
             ?: WebTypeface(GenericFamilies.of(fontFamily), weight.weight, italic, isRegistered = false, isGeneric = true)
         val requestedWeight = platformInterceptedFontWeight(weight).weight
         // Registered faces are declared with their own weight and style, so the browser

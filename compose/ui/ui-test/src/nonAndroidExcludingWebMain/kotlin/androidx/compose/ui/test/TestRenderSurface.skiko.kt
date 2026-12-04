@@ -28,7 +28,7 @@ import org.jetbrains.skia.Surface
 @OptIn(InternalComposeUiApi::class)
 private class SkiaTestRenderSurface(width: Int, height: Int) : TestRenderSurface {
     private val surface = Surface.makeRasterN32Premul(width, height)
-    private val canvasHolder = SkiaCanvasHolder(surface.canvas)
+    private val canvasHolder by lazy { SkiaCanvasHolder(surface.canvas) }
 
     override fun clear() {
         surface.canvas.clear(Color.TRANSPARENT)

@@ -18,7 +18,6 @@
 
 package androidx.compose.ui.webcanvas.text
 
-import androidx.compose.runtime.State
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.drawscope.DrawStyle
 import androidx.compose.ui.text.AnnotatedString
@@ -121,23 +120,17 @@ internal class WebParagraphIntrinsics(
     private val annotations: List<AnnotatedString.Range<out AnnotatedString.Annotation>>,
     private val placeholders: List<AnnotatedString.Range<Placeholder>>,
     val density: Density,
-    private val fontFamilyResolver: FontFamily.Resolver,
+    fontFamilyResolver: FontFamily.Resolver,
     /** The locales of the text when [style] doesn't have any. */
     defaultLocaleList: LocaleList,
 ) : ParagraphIntrinsics {
-    private class ResolvedFont(val state: State<Any>, val initial: Any)
-
-    private val resolvedFonts = ArrayList<ResolvedFont>()
+    private val fontResolutions = ParagraphFontResolutions(fontFamilyResolver)
 
     // Reading the snapshot state here makes the text that is measured with a fallback font,
     // while a font loads, observe when it finishes.
     private val fontsVersion = FontFaces.version
 
-    private val styleResolver = StyleResolver(density, fontFamilyResolver, defaultLocaleList) { state ->
-        if (resolvedFonts.none { it.state === state }) {
-            resolvedFonts.add(ResolvedFont(state, state.value))
-        }
-    }
+    private val styleResolver = StyleResolver(density, fontResolutions, defaultLocaleList)
 
     private val styled = styleResolver.resolve(text, style, annotations, placeholders)
 
@@ -172,8 +165,7 @@ internal class WebParagraphIntrinsics(
     val bullets: List<AnnotatedString.Range<Bullet>> = bulletsOf(annotations)
 
     override val hasStaleResolvedFonts: Boolean
-        get() = FontFaces.version != fontsVersion ||
-            resolvedFonts.any { it.state.value !== it.initial }
+        get() = FontFaces.version != fontsVersion || fontResolutions.hasStaleResolvedFonts
 
     private fun indentToPx(value: TextUnit): Float = when {
         value.isEm -> value.value * fontSize
