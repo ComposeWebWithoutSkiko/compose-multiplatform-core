@@ -3,7 +3,7 @@ name: Publish web-canvas
 on:
   push:
     tags:
-      - '*-webcanvas.*'
+      - '*\+webcanvas.*'
 
 permissions:
   contents: read
